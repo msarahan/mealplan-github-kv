@@ -110,7 +110,7 @@ Household servings arrays are indexed Mon=0 through Sun=6.
 `swaps` are household ingredient substitutions, started from a grocery item's ⓘ popover. `from` is a grocery key (variants like "unsweetened soy milk" match too). Adding one rewrites the current plan's and saved recipes' ingredients, steps and names. They're listed in the plan prompts (`swapsRule`) and re-applied to new plans, refilled meals and imported recipes (`applySwapsToDish`).
 
 ## Grocery consolidation
-`groceryItem(name, unit)` gives each ingredient a key: prep/size words are dropped and synonyms merged, but fresh/frozen/dried/canned stay separate. Both the local recompute and Claude's list (`consolidateGroceryList`, also run on every render) merge on that key. `buyAsQty(item)` converts the displayed qty to the household's whole/prepped choice without changing the stored qty.
+`groceryItem(name, unit)` gives each ingredient a key: prep/size words are dropped and synonyms merged, but fresh/frozen/dried/canned stay separate. For "A or B" alternatives it keeps the first, with a shared trailing noun ("chicken or vegetable broth" → chicken broth; `firstAlternative()`). Plans without `groceryV: 2` get their list rebuilt once on load. Both the local recompute and Claude's list (`consolidateGroceryList`, also run on every render) merge on that key. `buyAsQty(item)` converts the displayed qty to the household's whole/prepped choice without changing the stored qty.
 
 ### Plan object
 ```json
