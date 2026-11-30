@@ -1651,10 +1651,21 @@ function pluralWord(w){
 }
 function capFirst(s){ return s.charAt(0).toUpperCase()+s.slice(1); }
 // {key, name} for an ingredient name (unit helps read a bare "pepper"); null if empty
+// The first of "A or B" alternatives. When they share a trailing noun ("chicken or
+// vegetable broth", "lemon or lime juice") the noun stays with the first: "chicken broth",
+// not "chicken".
+var SHARED_HEAD=/^(broth|stock|bouillon|milk|vinegar|wine|cheese|rice|beans?|flour|yogurt|juice)$/;
+function firstAlternative(s){
+  var alts=s.split(/\s+or\s+/); if (alts.length<2) return s;
+  var a=alts[0].trim(), b=alts[1].trim().split(/\s+/);
+  if (/\s/.test(a)||a==='water'||b.length<2||!SHARED_HEAD.test(b[b.length-1])||SHARED_HEAD.test(a)) return alts[0];
+  return a+' '+b.slice(1).join(' ');
+}
 function groceryItem(name, unit){
   // Accents off so "jalapeño" and "jalapeno" match (and ñ isn't lost to the cleanup below)
   var n=String(name).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()
-    .replace(/\([^)]*\)/g,' ').split(',')[0].split(/\s+or\s+/)[0]
+    .replace(/\([^)]*\)/g,' ').split(',')[0];
+  n=firstAlternative(n)
     // Saved by older versions that split "jalapeño" at the ñ
     .replace(/\bjalape(?:\s+n|n\s+|\s+)o(?=s?\b)/g,'jalapeno');
   var fm=n.match(FORM_RE), form=fm?fm[2]:/^(\(.*\) )?cans?$/i.test(unit||'')?'canned':'';
@@ -2664,7 +2675,10 @@ function scheduleGroceryRefresh(){
 async function pushPlan(plan){ if(householdCode) kvPut('/plan/'+householdCode,plan); }
 async function pullPlan(){
   try{ var p=await kvGet('/plan/'+householdCode); if(p&&p.days){currentPlan=p;
-    if(repairLeftovers(p)){ recomputeGroceryLocal(); pushPlan(p); }  // plans saved before leftovers were checked
+    // Plans saved before leftovers were checked, or before "chicken or vegetable broth"
+    // was listed as broth (groceryV 2), get their list rebuilt once
+    var stale=p.groceryV!==2; p.groceryV=2;
+    if(repairLeftovers(p)||stale){ recomputeGroceryLocal(); pushPlan(p); }
     renderPlan(p);if(p.groceryList)renderGrocery();} }catch(e){}
 }
 async function pullChecks(){
@@ -4966,7 +4980,8 @@ function matchStepIngs(ings, text){
   var has=function(w){ return t.indexOf(' '+w+' ')>=0||t.indexOf(' '+pluralWord(w)+' ')>=0||t.indexOf(' '+w+'s ')>=0; };
   var names=ings.map(function(ing){
     var p=parseIng(ing), n=(p.qty||p.unit?p.rest:ing).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase()
-      .replace(/\([^)]*\)/g,' ').split(',')[0].split(/\s+or\s+/)[0].replace(PREP_WORDS,' ').replace(FORM_RE,' ').replace(/^\s*(of|juice of|zest of)\s+/,' ');
+      .replace(/\([^)]*\)/g,' ').split(',')[0];
+    n=firstAlternative(n).replace(PREP_WORDS,' ').replace(FORM_RE,' ').replace(/^\s*(of|juice of|zest of)\s+/,' ');
     return n.replace(/[^a-z ]+/g,' ').trim().split(/\s+/).filter(function(w){ return w.length>2; }).map(singular);
   });
   var count={};
