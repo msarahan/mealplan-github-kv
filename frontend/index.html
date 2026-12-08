@@ -1863,7 +1863,9 @@ function addQty(a,b){
 // (chopped/minced, by volume). tsp = prepped volume, in tsp, of one of each unit
 // ("each" is a bare count). The household picks per item; whole is the default.
 var BUY_FORMS=[
-  [/^(cilantro|parsley|basil)$/,   {whole:'bunch', prep:'chopped', tsp:{bunch:48}}],
+  [/^(cilantro|basil)$/,           {whole:'bunch', prep:'chopped', tsp:{bunch:48}}],
+  // Parsley by weight (no switch): 1 cup chopped ~ 60 g ~ 2 oz; a bunch ~ 1 cup chopped
+  [/^parsley$/,                    {whole:'oz', fixed:true, tsp:{oz:24, lb:384, bunch:48}}],
   [/^(mint|dill)$/,                {whole:'bunch', prep:'chopped', tsp:{bunch:36}}],
   [/^scallion$/,                   {whole:'bunch', prep:'sliced',  tsp:{bunch:42, each:6}}],
   [/^garlic$/,                     {whole:'head',  prep:'minced',  tsp:{head:10, clove:1}}],
@@ -1891,9 +1893,12 @@ var BUY_FORMS=[
   // Cheese: a block by weight, or shredded/grated by volume (4 oz ~ 1 cup shredded, 3 oz ~ 1 cup grated)
   [new RegExp('^(?!fresh )([a-z-]+ )*('+SHRED_CHEESES+')$'), {whole:'oz', label:'block', prep:'shredded', tsp:{oz:12, lb:192, block:96, each:96}}],  // a block (or a bare "1 mozzarella") ~ 8 oz
   [new RegExp('^('+GRATE_CHEESES+')$'),            {whole:'oz', label:'block', prep:'grated',   tsp:{oz:16, lb:256}}],
-  // Salad greens are sold by weight only (no switch): 1 cup spinach ~ 1 oz, lighter greens ~ 3/4 oz
-  [/^spinach$/,                                   {whole:'oz', fixed:true, tsp:{oz:48, lb:768}}],
-  [/^(arugula|spring mix|mixed green|salad green)$/, {whole:'oz', fixed:true, tsp:{oz:64, lb:1024}}],
+  // Salad greens are sold by weight only (no switch): spinach and spring mix labels give
+  // 3 cups = 85 g, so 1 cup ~ 1 oz; arugula is lighter, ~ 3/4 oz
+  [/^(spinach|spring mix|mixed green|salad green)$/, {whole:'oz', fixed:true, tsp:{oz:48, lb:768}}],
+  [/^arugula$/,                                   {whole:'oz', fixed:true, tsp:{oz:64, lb:1024}}],
+  // Green beans by weight, fresh or frozen: 1 cup cut ~ 100 g ~ 3 1/2 oz
+  [/^(frozen )?green bean$/,                      {whole:'oz', fixed:true, tsp:{oz:48/3.5, lb:48/3.5*16}}],
   // By the crown/head, or by weight (alt:'weight'): a crown ~ 3 cups florets, 1 cup ~ 3 oz;
   // a cabbage head ~ 10 cups shredded, 1 cup ~ 2 1/2 oz (bagged shredded is sold by weight)
   [/^broccoli$/, {whole:'crown', prep:'by weight', alt:'weight', tsp:{crown:144, head:144, each:144, oz:16, lb:256}}],
@@ -2088,7 +2093,10 @@ function groceryDisplayName(item){
 }
 var VAGUE_MEAT_RE=/^(chicken|beef|pork|turkey|lamb|fish|steak|sausage)$/;
 // For prompts: ingredients name what to buy
-var MEAT_RULE=' Name the cut or form of meat, poultry and fish in ingredients ("chicken thighs", "ground turkey", "salmon fillet"), never just "chicken".';
+var MEAT_RULE=' Name the cut or form of meat, poultry and fish in ingredients ("chicken thighs", "ground turkey", "salmon fillet"), never just "chicken".'
+  // Recipes give these by weight; Claude wrote cups, or read "6 oz green beans" as 3/4 cup
+  +' Give spinach, spring mix and other salad greens, green beans and fresh parsley by weight in oz ("1 oz spring mix", "3 oz green beans", "1/4 oz parsley"), not cups.'
+  +' oz is always weight, never fluid ounces: never turn a recipe\'s oz into cups.';
 function buyAsQty(item){
   var gi=item.name&&groceryItem(item.name), f=gi&&buyForm(gi.key);
   if (gi&&/^canned /.test(gi.key)&&item.qty) return cannedQty(gi.key,item.qty)||item.qty;
@@ -3170,7 +3178,7 @@ function buildPrompt() {
     +'\n\nINGREDIENT UNITS: US customary (cups, tbsp, tsp, oz, lb). Ingredients are for 1 serving.'+MEAT_RULE
     +'\n\nsharedPrepTips: 3-5 batch-prep tasks as structured objects with fields: task (action + total quantity; if the step combines multiple ingredients spell them out inline, e.g. "Make 3 cups tomato-herb sauce by combining 2 cans crushed tomatoes with 1 tsp oregano and 1 tsp basil" — never just name the result without saying how to make it), keepsDays (integer — how many days it stays safe to eat refrigerated), qualityNote (optional — when texture/flavour starts to degrade before it becomes unsafe), meals (array of "DayName type" strings listing every meal in the plan that uses it), '
     +'makes (when meals use the result by name as an ingredient, that name, e.g. "spinach-feta egg muffins" or "cooked brown rice"; otherwise null), '
-    +'ingredients (when it has makes: the raw ingredients for the WHOLE batch with total amounts in US units, e.g. ["8 eggs","2 cups spinach"]; otherwise []), '
+    +'ingredients (when it has makes: the raw ingredients for the WHOLE batch with total amounts in US units, e.g. ["8 eggs","2 oz spinach"]; otherwise []), '
     +'and for the card the household follows: title (a short name, e.g. "Brown rice"), items (every ingredient the task uses with its total amount, one per entry, even when ingredients is []) and steps (the method as short steps in order, one action each). '
     +'A meal that uses a batch lists it by exactly that name ("2 spinach-feta egg muffins") and does not repeat the batch\'s raw ingredients; the grocery list buys the batch\'s ingredients once.'
     +prepScheduleRules()+beanRules()
