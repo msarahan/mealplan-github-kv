@@ -5485,14 +5485,15 @@ var _urlFamily  = _params.get('family');
 var _urlTab     = _params.get('tab');
 var _preferred  = localStorage.getItem('nourish_preferred');
 var _savedCode  = localStorage.getItem('nourish_code');
-var _bootKey    = _urlFamily || _preferred || _savedCode;
+// A ?family= link names the family like the sign-in box does, so "Sarahan" and "sarahan" are one household
+var _bootKey    = (_urlFamily && familyKey(_urlFamily)) || _preferred || _savedCode;
 
 // Load per-household settings immediately so UI is ready before KV responds
 loadLocalSettings(_bootKey);
 
 if (_bootKey) {
   var _f = getFamilies().find(function(f){ return f.key === _bootKey; });
-  loadFamily(_bootKey, _f ? _f.name : _bootKey);
+  loadFamily(_bootKey, _f ? _f.name : (_urlFamily || _bootKey).trim());
   if (_urlTab) switchTab(_urlTab);
 } else {
   renderFamilyList();
