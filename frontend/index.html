@@ -1378,6 +1378,12 @@ function parseIng(str) {
   if (sized&&known.indexOf(sized[1].toLowerCase())>=0){ unit=sized[1]; rest=sized[2]; }
   if (unit && known.indexOf(unit.toLowerCase())<0){ rest=unit+(rest?' '+rest:''); unit=''; }
   if (!qty&&!unit) return {qty:null,unit:'',rest:str};
+  // Measured amounts ("1/4 cup + 2 tbsp + 1 tsp oil", from fmtMeasure) add up in the first unit
+  var u0=MEASURE_TSP[unit.toLowerCase()], more;
+  while (qty&&u0&&(more=rest.match(/^\+\s*(\d+(?:\.\d+)?(?!\/))?\s*(\d+\/\d+)?\s*(cups?|tbsp|tsp|tablespoons?|teaspoons?)\b\s*(.*)$/i))&&(more[1]||more[2])){
+    var add=(more[1]?parseFloat(more[1]):0)+(more[2]?(function(f){ return +f[0]/+f[1]; })(more[2].split('/')):0);
+    qty+=add*MEASURE_TSP[more[3].toLowerCase()]/u0; rest=more[4];
+  }
   return {qty:qty,unit:unit,rest:rest.trim()};
 }
 function gcd(a,b){a=Math.abs(Math.round(a));b=Math.abs(Math.round(b));while(b){var t=b;b=a%b;a=t;}return a||1;}
@@ -1418,15 +1424,58 @@ function pluralUnit(u, q){
   if (!(q>1)||/s$/.test(u)||u==='pkg') return u;
   return u+(/(ch|sh|x)$/.test(u)?'es':'s');
 }
+// ── Measuring-tool amounts ────────────────────────────────────────────────────
+// A kitchen has 1/8, 1/4, 1/2 and 1 tsp, 1 tbsp, and 1/4, 1/3, 1/2 and 1 cup measures.
+// fmtMeasure(tsp) writes a volume as what you'd scoop with them, largest first:
+// 8 tsp → "2 tbsp + 2 tsp", 1/6 cup → "2 tbsp + 2 tsp", 0.4 tsp → "3/8 tsp",
+// 18 tsp → "1/4 cup + 2 tbsp", 2.58 cups → "2 1/2 cups". Amounts a scoop or two
+// off a clean measure (within ~4%) snap to it; nobody can measure that closely.
+var MEASURE_TSP={tsp:1,teaspoon:1,teaspoons:1,tbsp:3,tablespoon:3,tablespoons:3,cup:48,cups:48};
+function fmtMeasure(tsp){
+  if (!(tsp>0)) return '';
+  var near=function(x,unit){ var n=Math.round(x/unit)*unit; return n>0&&Math.abs(n-x)<=x*0.04?n:null; };
+  var fit=function(x,unit){ return Math.floor(x/unit+1e-9)*unit; };
+  // Spoons for what's left after the cups, rounded to the scoop size that matters at this amount
+  var spoons=function(r){
+    var step=tsp<3?1/8:tsp<48?1/4:1/2;
+    r=Math.round(r/step)*step;
+    if (r<1e-9) return [];
+    var t=r>=3-1e-9?fit(r,3):0, out=[];
+    if (t) out.push(fmtQty(t/3)+' tbsp');
+    if (r-t>1e-9) out.push(fmtQty(r-t)+' tsp');
+    return out;
+  };
+  var snap=[12,16].map(function(u){ return near(tsp,u); }).filter(function(n){ return n!=null; })
+    .sort(function(a,b){ return Math.abs(a-tsp)-Math.abs(b-tsp); })[0];
+  if (tsp<12&&!snap){
+    var q=Math.max(1/8,tsp>=3&&near(tsp,3)||tsp);
+    return spoons(q).join(' + ');
+  }
+  // Cups as quarters or thirds: whichever is the closest clean measure, else whichever
+  // leaves the fewest spoon scoops (and less than another 1/4 cup) to make up the rest
+  var best=null;
+  // (+0.3: a remainder that would round up to the next measure counts as reaching it)
+  (snap?[snap]:[fit(tsp+0.3,12),fit(tsp+0.3,16)]).forEach(function(c){
+    if (tsp-c>=12-0.3) return;
+    var rest=snap?[]:spoons(tsp-c);
+    if (!best||rest.length<best.rest.length) best={c:c,rest:rest};
+  });
+  return [fmtQty(best.c/48)+(best.c>48?' cups':' cup')].concat(best.rest).join(' + ');
+}
+// "2 tsp" scaled ×4 → "2 tbsp + 2 tsp"; "1 can" ×2 → "2 cans"; other units keep theirs
+function fmtAmount(q, unit){
+  var tsp=MEASURE_TSP[(unit||'').toLowerCase()];
+  if (tsp) return fmtMeasure(q*tsp);
+  // Countable units read naturally at the scaled amount: "4 cloves", "1 cup", "2 bunches"
+  var countable=/^(clove|can|head|slice|piece|stick|bunch|sprig|stalk|handful|ear|crown|scoop|pint|quart|gallon|bag|jar|bottle)(es|s)?$/i;
+  var cm=(unit||'').match(countable);
+  if (cm) unit=pluralUnit(cm[1],q);
+  return (fmtQty(q)||'')+(unit?' '+unit:'');
+}
 function scaleIngs(ings, srv) {
   return ings.map(function(ing){
     var p=parseIng(ing); if(!p.qty) return ing;
-    var q=p.qty*srv, unit=p.unit;
-    // Countable units read naturally at the scaled amount: "4 cloves", "1 cup", "2 bunches"
-    var countable=/^(cup|clove|can|head|slice|piece|stick|bunch|sprig|stalk|handful|ear|crown|scoop|pint|quart|gallon|bag|jar|bottle)(es|s)?$/i;
-    var cm=unit.match(countable);
-    if (cm) unit=pluralUnit(cm[1],q);
-    return (fmtQty(q)||'')+(unit?' '+unit:'')+' '+p.rest;
+    return fmtAmount(p.qty*srv,p.unit)+' '+p.rest;
   });
 }
 
@@ -4432,7 +4481,7 @@ function recipeEditServings(id,delta){
   var ratio=newSrv/state.servings;
   var scaled=currentIngs.map(function(ing){
     var p=parseIng(ing); if(!p.qty) return ing;
-    return (fmtQty(p.qty*ratio)||'')+(p.unit?' '+p.unit:'')+' '+p.rest;
+    return fmtAmount(p.qty*ratio,p.unit)+' '+p.rest;
   });
   state.servings=newSrv;
   state.ings=scaled;
