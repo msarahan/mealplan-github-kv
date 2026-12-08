@@ -140,7 +140,11 @@ const RECIPE_RULES = `Return {"recipes": []} if there is no clear recipe.
 CRITICAL: ingredients must be per 1 serving. If the recipe serves N people,
 divide every ingredient quantity by N. Set servings to 1. Nutrition fields are per serving.
 
-Use US customary units (cups, tbsp, tsp, oz, lb). Write ingredient fractions in plain
+Use US customary units (cups, tbsp, tsp, oz, lb). oz is always weight, never fluid
+ounces: keep a recipe's oz amounts as oz (divided per serving), never convert them to cups.
+Give spinach, spring mix and other salad greens, green beans and fresh parsley by weight
+in oz, converting cups if the recipe uses them (1 cup ~ 1 oz greens, 3 1/2 oz green beans,
+2 oz chopped parsley). Write ingredient fractions in plain
 ASCII (e.g. "1/2 cup rice"). Estimate calories/protein/carbs/fat per serving if not stated.
 prepMins is total active + cooking time in minutes.
 Tags are short descriptors like: quick, vegetarian, vegan, make-ahead, high-protein, batch-prep.
@@ -366,7 +370,8 @@ RULES
 - Change only what the feedback calls for; keep everything else as written.
 - Update times, temperatures and doneness cues in the directions when the feedback says
   something took longer or shorter; update prepMins to match.
-- Ingredients stay per 1 serving, US units, ASCII fractions ("1/2 cup rice").
+- Ingredients stay per 1 serving, US units, ASCII fractions ("1/2 cup rice"). oz is weight,
+  never fluid ounces; keep oz amounts in oz.
 - Recalculate nutrition only if ingredients change.
 - Keep notes; append a short line about this revision if it's useful for next time.
 - changes: 1-5 short notes on what you changed, in plain words. Empty if nothing needed changing.`,
