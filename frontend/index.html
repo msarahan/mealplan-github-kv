@@ -1430,15 +1430,22 @@ function pluralUnit(u, q){
 // 8 tsp → "2 tbsp + 2 tsp", 1/6 cup → "2 tbsp + 2 tsp", 0.4 tsp → "3/8 tsp",
 // 18 tsp → "1/4 cup + 2 tbsp", 2.58 cups → "2 1/2 cups". Amounts a scoop or two
 // off a clean measure (within ~4%) snap to it; nobody can measure that closely.
+// Teaspoons past the first keep no fraction: 2 1/2 tsp rounds (half up) to 3 tsp,
+// which is "1 tbsp"; 1 tbsp + 1 1/2 tsp is "1 tbsp + 2 tsp". Under 1 tsp keeps 1/8s.
 var MEASURE_TSP={tsp:1,teaspoon:1,teaspoons:1,tbsp:3,tablespoon:3,tablespoons:3,cup:48,cups:48};
 function fmtMeasure(tsp){
   if (!(tsp>0)) return '';
   var near=function(x,unit){ var n=Math.round(x/unit)*unit; return n>0&&Math.abs(n-x)<=x*0.04?n:null; };
   var fit=function(x,unit){ return Math.floor(x/unit+1e-9)*unit; };
-  // Spoons for what's left after the cups, rounded to the scoop size that matters at this amount
+  // A spoon amount (tsp) rounded to what you'd scoop: 1/8 tsp steps under 1 tsp,
+  // whole tsp past that (2 1/2 → 3, so tbsp + tsp carry over); next to a tbsp,
+  // under 1 tsp goes to the nearest 1/2 tsp (1 tbsp + 1/8 tsp is just 1 tbsp)
+  var roundSpoons=function(r){
+    var t=fit(r,3), rest=r-t;
+    if (rest>=1-1e-9) return t+Math.floor(rest+0.5+1e-9);
+    return t+(t||tsp>=3?Math.floor(rest*2+0.5+1e-9)/2:Math.round(rest*8)/8);
+  };
   var spoons=function(r){
-    var step=tsp<3?1/8:tsp<48?1/4:1/2;
-    r=Math.round(r/step)*step;
     if (r<1e-9) return [];
     var t=r>=3-1e-9?fit(r,3):0, out=[];
     if (t) out.push(fmtQty(t/3)+' tbsp');
@@ -1448,16 +1455,20 @@ function fmtMeasure(tsp){
   var snap=[12,16].map(function(u){ return near(tsp,u); }).filter(function(n){ return n!=null; })
     .sort(function(a,b){ return Math.abs(a-tsp)-Math.abs(b-tsp); })[0];
   if (tsp<12&&!snap){
-    var q=Math.max(1/8,tsp>=3&&near(tsp,3)||tsp);
-    return spoons(q).join(' + ');
+    var q=roundSpoons(Math.max(1/8,tsp>=3&&near(tsp,3)||tsp));
+    return q>=12-1e-9?'1/4 cup':spoons(q).join(' + ');
   }
   // Cups as quarters or thirds: whichever is the closest clean measure, else whichever
   // leaves the fewest spoon scoops (and less than another 1/4 cup) to make up the rest
   var best=null;
-  // (+0.3: a remainder that would round up to the next measure counts as reaching it)
-  (snap?[snap]:[fit(tsp+0.3,12),fit(tsp+0.3,16)]).forEach(function(c){
-    if (tsp-c>=12-0.3) return;
-    var rest=snap?[]:spoons(tsp-c);
+  (snap?[snap]:[fit(tsp,12),fit(tsp,16)]).forEach(function(c){
+    if (!c) return;           // under 1/3 cup: quarters only
+    var r=snap?0:roundSpoons(tsp-c);
+    if (r>=12-1e-9){
+      if (c%12) return;       // thirds plus a quarter cup isn't a measure
+      c+=12; r=0;             // the spoons rounded up to another quarter cup
+    }
+    var rest=spoons(r);
     if (!best||rest.length<best.rest.length) best={c:c,rest:rest};
   });
   return [fmtQty(best.c/48)+(best.c>48?' cups':' cup')].concat(best.rest).join(' + ');
