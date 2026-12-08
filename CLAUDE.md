@@ -202,7 +202,7 @@ Multiple diets use OR logic — each meal follows any one of the selected approa
 Quantities are expressed as US cooking measures (cups, tbsp, tsp, oz, lb).
 - `parseIng(str)` parses a string like `"1 1/2 cup rice"` into `{qty, unit, rest}`. Handles improper fractions with spaces (`"6 /4 cup"` → 1.5).
 - `fmtQty(n)` formats a float as a clean fraction using GCD reduction over denominators [1,2,3,4,6,8]: 0.666… → 2/3, 1.5 → 1 1/2.
-- `fmtMeasure(tsp)` writes a volume as what the household's measuring tools can scoop (1/8, 1/4, 1/2, 1 tsp; 1 tbsp; 1/4, 1/3, 1/2, 1 cup), largest first: 8 tsp → "2 tbsp + 2 tsp", 1/6 cup → "2 tbsp + 2 tsp", 18 tsp → "1/4 cup + 2 tbsp". Within ~4% of a clean measure it snaps to it. `parseIng` reads these "+" amounts back as one quantity.
+- `fmtMeasure(tsp)` writes a volume as what the household's measuring tools can scoop (1/8, 1/4, 1/2, 1 tsp; 1 tbsp; 1/4, 1/3, 1/2, 1 cup), largest first: 8 tsp → "2 tbsp + 2 tsp", 1/6 cup → "2 tbsp + 2 tsp", 18 tsp → "1/4 cup + 2 tbsp". Within ~4% of a clean measure it snaps to it. Teaspoons past the first round to whole ones, half up (2 1/2 tsp → 1 tbsp, 1 tbsp + 1 1/2 tsp → 1 tbsp + 2 tsp); under 1 tsp keeps 1/8s, or 1/2s next to a tbsp. `parseIng` reads these "+" amounts back as one quantity.
 - `scaleIngs(ings, servings)` scales an ingredient array; `fmtAmount(q, unit)` formats each line (tsp/tbsp/cup through `fmtMeasure`, countable units pluralized).
 - `normalizeFractions(str)` reduces any `N/D` fraction in a raw string (used to clean AI-returned grocery qty values).
 
