@@ -203,7 +203,7 @@ body.cooking #app{display:none}
 .ck-text{font-size:16px;line-height:1.45;color:var(--ink)}
 .ck-uses{margin-top:5px;font-size:13px;line-height:1.4;color:var(--sage-dark)}
 .ck-uses span{display:block}
-.ck-uses .ck-from{color:var(--ink-mid);font-style:italic}
+.ck-uses .ck-from{color:var(--ink-mid);font-size:12px}
 .ck-timer{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:14px;color:var(--clay-dark)}
 .ck-timer b{font-variant-numeric:tabular-nums;font-size:18px}
 .ck-timer button{padding:5px 11px;border-radius:20px;border:1px solid #e8c4b0;background:var(--white);font-family:'DM Sans',sans-serif;font-size:12px;color:var(--clay-dark);cursor:pointer}
@@ -4992,28 +4992,22 @@ function stepLabel(s){
 function stepUses(d, s){
   return Array.isArray(s.uses)?s.uses:matchStepIngs(effectiveIngs(d),typeof s==='string'?s:s.text);
 }
-// A step's ingredients: `fresh` lines at this step's share of the scaled amount, and
-// `from` [{num, names}] for what an earlier step already prepped ("From step 2: potatoes,
-// onion"). `prior` is the dish's earlier steps in order, [{num, uses}]. Directions
+// A step's ingredients in recipe order, each at this step's share of the scaled amount:
+// [{text, from}], where `from` is the earlier step that already prepped it (null when
+// this step uses it fresh), so "1 cup onion, diced" shows with "from step 2" wherever
+// it goes in. `prior` is the dish's earlier steps in order, [{num, uses}]. Directions
 // optimized since shares were split (opt.v 2) mark prepped uses; older ones count an
 // ingredient as prepped once earlier steps used all of it.
 function stepIngs(d, s, srv, prior, split){
-  var ings=effectiveIngs(d), scaled=scaleIngs(ings,srv), fresh=[], from={};
+  var ings=effectiveIngs(d), scaled=scaleIngs(ings,srv), items=[];
   stepUses(d,s).filter(function(u){ return ings[u.i]!=null; }).sort(function(a,b){ return a.i-b.i; }).forEach(function(u){
     var first=null, used=0;
     (prior||[]).forEach(function(p){ p.uses.forEach(function(e){ if(e.i!==u.i) return; if(first==null) first=p.num; if(!e.prepped) used+=e.part>0?e.part:1; }); });
-    if (first!=null&&(split?u.prepped:used>=0.999)) { (from[first]=from[first]||[]).push(partOf(u.part)+ingName(ings[u.i])); return; }
     // "1 1/2 tsp oil (1 tsp veggies + 1/2 tsp sauce)": a share drops the breakdown
-    fresh.push(u.part>0&&u.part<1?scaleIngs([ings[u.i].replace(/\s*\([^)]*\)/g,'')],srv*u.part)[0]:scaled[u.i]);
+    var text=u.part>0&&u.part<1?scaleIngs([ings[u.i].replace(/\s*\([^)]*\)/g,'')],srv*u.part)[0]:scaled[u.i];
+    items.push({text:text, from:first!=null&&(split?u.prepped:used>=0.999)?first:null});
   });
-  return {fresh:fresh, from:Object.keys(from).sort(function(a,b){ return a-b; }).map(function(n){ return {num:+n, names:from[n]}; })};
-}
-// "half of the " for a prepped ingredient a step uses only some of; '' for all of it
-var PART_WORDS={'1/2':'half','1/3':'a third','2/3':'two thirds','1/4':'a quarter','3/4':'three quarters'};
-function partOf(part){
-  if (!(part>0&&part<0.999)) return '';
-  var f=fmtQty(part);
-  return (PART_WORDS[f]||f)+' of the ';
+  return items;
 }
 // "2 medium yellow onions, diced" -> "medium yellow onions"
 function ingName(ing){
@@ -5044,10 +5038,11 @@ function matchStepIngs(ings, text){
   return uses;
 }
 function stepIngsHTML(d, s, srv, prior, split){
-  var r=stepIngs(d,s,srv,prior,split);
-  if (!r.fresh.length&&!r.from.length) return '';
-  return '<div class="ck-uses">'+r.fresh.map(function(i){ return '<span>'+esc(i)+'</span>'; }).join('')
-    +r.from.map(function(f){ return '<span class="ck-from">From step '+f.num+': '+esc(f.names.join(', '))+'</span>'; }).join('')+'</div>';
+  var items=stepIngs(d,s,srv,prior,split);
+  if (!items.length) return '';
+  return '<div class="ck-uses">'+items.map(function(it){
+    return '<span>'+esc(it.text)+(it.from!=null?' <em class="ck-from">· prepped in step '+it.from+'</em>':'')+'</span>';
+  }).join('')+'</div>';
 }
 var DISH_LETTERS='ABCDEFGH';
 function dishTag(k){ return '<i class="ck-dish d'+(k%4)+'">'+DISH_LETTERS[k]+'</i>'; }
@@ -5118,7 +5113,7 @@ function renderCookMode(){
     html+='<div class="ck-section">Steps <button class="ck-link" style="float:right;text-transform:none;letter-spacing:0" onclick="cook.showOriginal=true;renderCookMode()">Original directions</button></div>';
     var numOf={}, nowId=null;
     sched.rows.forEach(function(r){ numOf[r.step.id]=r.num; if(!nowId&&!cook.done[r.step.id]) nowId=r.step.id; });
-    var priorByDish={};  // each dish's steps so far, for "From step N" ingredient lines
+    var priorByDish={};  // each dish's steps so far, for "prepped in step N" notes
     sched.rows.forEach(function(r){
       var s=r.step, done=!!cook.done[s.id], d=dishes[s.dish], prior=priorByDish[s.dish]=priorByDish[s.dish]||[];
       var waits=(s.after||[]).map(function(a){ return numOf[a]; }).filter(Boolean).sort(function(a,b){ return a-b; });
