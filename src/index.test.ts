@@ -1,6 +1,6 @@
 import { env, SELF } from 'cloudflare:test';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { extractMealime, normalizeRecipeUrl } from './index';
+import { extractJsonLd, extractMealime, extractRecipePage, normalizeRecipeUrl } from './index';
 import { MODEL, CLASSIFY_BATCH, MAX_OPTIMIZE_STEPS } from './config';
 
 const BASE = 'http://example.com';
@@ -550,6 +550,55 @@ describe('Mealime import', () => {
   it('returns null for pages that are not Mealime recipes', () => {
     expect(extractMealime('<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{}}}</script>')).toBeNull();
     expect(extractMealime('<html><body>Page not found</body></html>')).toBeNull();
+  });
+});
+
+describe('embedded recipe data', () => {
+  const ld = (data: unknown) => `<script type="application/ld+json">${JSON.stringify(data)}</script>`;
+  const soup = {
+    '@type': 'Recipe', name: 'Bean &amp; Kale Soup', recipeYield: ['4', '4 servings'], totalTime: 'PT30M',
+    nutrition: { calories: '300 calories', proteinContent: '15 g' },
+    recipeIngredient: ['2 cups beans', '1 bunch kale'],
+    recipeInstructions: [{ '@type': 'HowToStep', text: '<p>Simmer beans.</p>' }, { '@type': 'HowToStep', text: 'Add kale.' }],
+  };
+
+  it('reads a store page on Mealime\'s platform, with step-only ingredients', () => {
+    const recipe = {
+      name: 'Sausage Soup', cookingMinutes: 30, yield: { servings: 4 },
+      nutrition: { energy: 697, protein: 36.92, carbs: 62.85, fat: 35.57 },
+      bundle: { items: [{ name: 'ground pork sausage', formattedQuantity: '1 lb' }] },
+      instructions: [{ message: 'Preheat a pot.' },
+        { message: 'Add sausage and water.', lineItems: [{ formatted: '1 lb ground pork sausage' }, { formatted: '2 cup water' }] }],
+    };
+    const html = ld(soup) + `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({ props: { pageProps: { recipe } } })}</script>`;
+    const text = extractRecipePage('https://www.albertsons.com/meal-plans-recipes/shop/sausage-soup', html)!;
+    expect(text).toContain('Recipe: Sausage Soup');
+    expect(text).toContain('30 minutes | 4 servings');
+    expect(text).toContain('697 calories, 36.92 g protein');
+    expect(text).toContain('- 1 lb ground pork sausage');
+    expect(text).toContain('Uses: 1 lb ground pork sausage; 2 cup water');
+  });
+
+  it('reads schema.org recipes, including inside @graph', () => {
+    const html = ld({ '@type': 'Organization' }) + ld({ '@graph': [{ '@type': 'WebPage' }, { ...soup, '@type': ['Recipe', 'NewsArticle'] }] });
+    const text = extractRecipePage('https://example.com/soup', html)!;
+    expect(text).toContain('Recipe: Bean & Kale Soup');
+    expect(text).toContain('Yield: 4, 4 servings');
+    expect(text).toContain('calories 300 calories, protein 15 g');
+    expect(text).toContain('- 2 cups beans\n- 1 bunch kale');
+    expect(text).toContain('Simmer beans.\nAdd kale.');
+  });
+
+  it('reads sectioned and plain-text instructions', () => {
+    const sections = [{ '@type': 'HowToSection', name: 'Soup', itemListElement: [{ text: 'Boil.' }] }, 'Serve.'];
+    expect(extractJsonLd(ld({ ...soup, recipeInstructions: sections }))).toContain('Soup:\nBoil.\nServe.');
+    expect(extractJsonLd(ld({ ...soup, recipeInstructions: 'Boil, then serve.' }))).toContain('Boil, then serve.');
+  });
+
+  it('returns null without a complete recipe, so the page text is used', () => {
+    expect(extractJsonLd('<script type="application/ld+json">{broken</script>')).toBeNull();
+    expect(extractJsonLd(ld({ ...soup, recipeInstructions: [] }))).toBeNull();
+    expect(extractRecipePage('https://example.com', '<html><body>Toast</body></html>')).toBeNull();
   });
 });
 
