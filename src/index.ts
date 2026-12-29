@@ -379,9 +379,13 @@ RULES
 }
 
 // ── Mealime import ────────────────────────────────────────────────────────────
-// Mealime recipe pages (app.mealime.com/recipe_variants/:id) only resolve at /print,
-// which is public HTML with a stable structure. Pantry staples have no quantity in the
-// shopping list; their amounts appear only in each step's <pre> block.
+// Two kinds of public recipe page:
+// - www.mealime.com/recipes/:slug/:id, a Next.js page with the whole recipe as JSON in
+//   its __NEXT_DATA__ script (the visible HTML leaves out the staples' amounts)
+// - app.mealime.com/recipe_variants/:id, which only resolves at /print, as plain HTML
+// Either way pantry staples have no quantity in the shopping list; their amounts appear
+// only with each step.
+const MEALIME_HOST_RE = /^https?:\/\/(?:\w+\.)?mealime\.com\//i;
 const MEALIME_RE = /^https?:\/\/(?:app\.)?mealime\.com\/recipe_variants\/(\d+)/i;
 
 export function normalizeRecipeUrl(url) {
@@ -398,6 +402,28 @@ function stripTags(s) {
 }
 
 export function extractMealime(html) {
+  return extractMealimeJson(html) || extractMealimePrint(html);
+}
+
+function extractMealimeJson(html) {
+  const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
+  if (!m) return null;
+  let r;
+  try { r = JSON.parse(m[1]).props?.pageProps?.publishedRecipe; } catch { return null; }
+  if (!r?.name || !r.instructions?.length) return null;
+  const n = r.nutrition;
+  return mealimeText({
+    title: r.name,
+    desc: [r.cooking_minutes && `${r.cooking_minutes} minutes`,
+           r.serving_count && `${r.serving_count} servings`].filter(Boolean).join(' | '),
+    nutrition: n?.energy
+      ? `${n.energy} calories, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat` : '',
+    items: (r.line_items || []).map(i => `${i.quantity || ''} ${i.ingredient_name}`.trim()),
+    steps: r.instructions.map(s => ({ text: s.primary_message, uses: s.secondary_message })),
+  });
+}
+
+function extractMealimePrint(html) {
   const title = html.match(/<h1>([\s\S]*?)<\/h1>/);
   const stepBlocks = [...html.matchAll(/<li class="instruction">([\s\S]*?)<\/li>/g)];
   if (!title || !stepBlocks.length) return null;
@@ -406,29 +432,37 @@ export function extractMealime(html) {
   const items = [...html.matchAll(/<li class="line-item">([\s\S]*?)<\/li>/g)].map(m => {
     const q = m[1].match(/<div class="quantity">([\s\S]*?)<\/div>/);
     const n = m[1].match(/<div class="ingredient">([\s\S]*?)<\/div>/);
-    return '- ' + ((q ? stripTags(q[1]) : '') + ' ' + (n ? stripTags(n[1]) : '')).trim();
+    return ((q ? stripTags(q[1]) : '') + ' ' + (n ? stripTags(n[1]) : '')).trim();
   });
 
-  const steps = stepBlocks.map((m, i) => {
+  const steps = stepBlocks.map(m => {
     const primary = m[1].match(/<div class="primary">([\s\S]*?)<\/div>/);
     const pre = m[1].match(/<pre>([\s\S]*?)<\/pre>/);
-    let s = `${i + 1}. ${primary ? stripTags(primary[1]) : ''}`;
-    if (pre) {
-      const uses = decodeEntities(pre[1].replace(/<[^>]+>/g, ''))
-        .split('\n').map(x => x.trim()).filter(Boolean);
-      s += '\n   Uses: ' + uses.join('; ');
-    }
-    return s;
+    return {
+      text: primary ? stripTags(primary[1]) : '',
+      uses: pre ? decodeEntities(pre[1].replace(/<[^>]+>/g, '')) : '',
+    };
   });
 
-  return `Recipe: ${stripTags(title[1])}
-Time and servings: ${desc ? stripTags(desc[1]) : 'unknown'}
+  return mealimeText({ title: stripTags(title[1]), desc: desc ? stripTags(desc[1]) : '', items, steps });
+}
+
+// The recipe as text for Claude. Each step's `uses` has one amount per line.
+function mealimeText({ title, desc, nutrition = '', items, steps }) {
+  const stepLines = steps.map((s, i) => {
+    const uses = (s.uses || '').split('\n').map(x => x.trim()).filter(Boolean);
+    return `${i + 1}. ${s.text}` + (uses.length ? '\n   Uses: ' + uses.join('; ') : '');
+  });
+
+  return `Recipe: ${title}
+Time and servings: ${desc || 'unknown'}${nutrition ? `
+Nutrition per serving (already divided, use as is): ${nutrition}` : ''}
 
 Shopping list (pantry staples are listed without quantities):
-${items.join('\n')}
+${items.map(x => '- ' + x).join('\n')}
 
 Steps:
-${steps.join('\n')}
+${stepLines.join('\n')}
 
 Note: The "Uses" lines give exact amounts per step. An ingredient's total amount is the SUM
 of its amounts across all "Uses" lines (e.g. salt used in two steps). Use those totals
@@ -542,7 +576,7 @@ export default {
           if (!pageResp.ok) return err('Could not fetch URL: HTTP ' + pageResp.status);
           const html = await pageResp.text();
           // Strip tags, collapse whitespace, truncate to ~8000 chars
-          sourceText = (MEALIME_RE.test(body.url) && extractMealime(html)) || html
+          sourceText = (MEALIME_HOST_RE.test(body.url) && extractMealime(html)) || html
             .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
             .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
             .replace(/<[^>]+>/g, ' ')

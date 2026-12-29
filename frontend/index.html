@@ -4572,9 +4572,9 @@ async function parseRecipe(){
   btn.disabled=false;
 }
 
-// Dedup key for imported URLs: Mealime links vary (/print or not), so key on the recipe id
+// Dedup key for imported URLs: Mealime links vary (app or www site, /print or not), so key on the recipe id
 function recipeUrlKey(url){
-  var m=(url||'').match(/mealime\.com\/recipe_variants\/(\d+)/i);
+  var m=(url||'').match(/mealime\.com\/(?:recipe_variants|recipes\/[^\/?#]+)\/(\d+)/i);
   return m?'mealime:'+m[1]:(url||'').replace(/\/+$/,'').toLowerCase();
 }
 
