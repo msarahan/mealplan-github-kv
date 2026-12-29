@@ -383,7 +383,9 @@ RULES
 // - www.mealime.com/recipes/:slug/:id, a Next.js page with the whole recipe as JSON in
 //   its __NEXT_DATA__ script (the visible HTML leaves out the staples' amounts)
 // - app.mealime.com/recipe_variants/:id, which only resolves at /print, as plain HTML
-// Either way pantry staples have no quantity in the shopping list; their amounts appear
+// Albertsons-family store sites (www.albertsons.com/meal-plans-recipes/...) run on
+// Mealime's platform: also __NEXT_DATA__, with different field names.
+// Mealime's own pantry staples have no quantity in the shopping list; their amounts appear
 // only with each step.
 const MEALIME_HOST_RE = /^https?:\/\/(?:\w+\.)?mealime\.com\//i;
 const MEALIME_RE = /^https?:\/\/(?:app\.)?mealime\.com\/recipe_variants\/(\d+)/i;
@@ -394,7 +396,7 @@ export function normalizeRecipeUrl(url) {
 }
 
 function decodeEntities(s) {
-  return s.replace(/&nbsp;?/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'")
+  return s.replace(/&#(\d{1,6});/g, (_, n) => String.fromCodePoint(+n)).replace(/&nbsp;?/g, ' ').replace(/&amp;/g, '&').replace(/&#39;/g, "'")
     .replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>');
 }
 function stripTags(s) {
@@ -405,21 +407,50 @@ export function extractMealime(html) {
   return extractMealimeJson(html) || extractMealimePrint(html);
 }
 
+// The recipe a page embeds as data, as text for Claude; null when it has none
+export function extractRecipePage(url, html) {
+  return (MEALIME_HOST_RE.test(url) ? extractMealime(html) : extractMealimeJson(html))
+    || extractJsonLd(html);
+}
+
 function extractMealimeJson(html) {
   const m = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/);
   if (!m) return null;
-  let r;
-  try { r = JSON.parse(m[1]).props?.pageProps?.publishedRecipe; } catch { return null; }
+  let page;
+  try { page = JSON.parse(m[1]).props?.pageProps; } catch { return null; }
+  return mealimeSiteText(page?.publishedRecipe) || mealimeStoreText(page?.recipe);
+}
+
+const nutritionText = n => n?.energy
+  ? `${n.energy} calories, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat` : '';
+
+// www.mealime.com
+function mealimeSiteText(r) {
   if (!r?.name || !r.instructions?.length) return null;
-  const n = r.nutrition;
   return mealimeText({
     title: r.name,
     desc: [r.cooking_minutes && `${r.cooking_minutes} minutes`,
            r.serving_count && `${r.serving_count} servings`].filter(Boolean).join(' | '),
-    nutrition: n?.energy
-      ? `${n.energy} calories, ${n.protein} g protein, ${n.carbs} g carbs, ${n.fat} g fat` : '',
+    nutrition: nutritionText(r.nutrition),
     items: (r.line_items || []).map(i => `${i.quantity || ''} ${i.ingredient_name}`.trim()),
     steps: r.instructions.map(s => ({ text: s.primary_message, uses: s.secondary_message })),
+  });
+}
+
+// Albertsons-family store sites
+function mealimeStoreText(r) {
+  const items = r?.bundle?.items;
+  if (!r?.name || !Array.isArray(items) || !Array.isArray(r.instructions)
+      || !r.instructions.some(s => s.message)) return null;
+  return mealimeText({
+    title: r.name,
+    desc: [r.cookingMinutes && `${r.cookingMinutes} minutes`,
+           r.yield?.servings && `${r.yield.servings} servings`].filter(Boolean).join(' | '),
+    nutrition: nutritionText(r.nutrition),
+    items: items.map(i => `${i.formattedQuantity || ''} ${i.name}`.trim()),
+    steps: r.instructions.map(s => ({
+      text: s.message, uses: (s.lineItems || []).map(l => l.formatted).join('\n'),
+    })),
   });
 }
 
@@ -467,6 +498,61 @@ ${stepLines.join('\n')}
 Note: The "Uses" lines give exact amounts per step. An ingredient's total amount is the SUM
 of its amounts across all "Uses" lines (e.g. salt used in two steps). Use those totals
 (then divide per serving) for the ingredients list. Omit cookware.`;
+}
+
+// ── schema.org recipe data ───────────────────────────────────────────────────
+// Most recipe sites embed the recipe as JSON-LD for search engines. It's complete and
+// free of menus and ads, which can fill the whole text budget on their own.
+const asList = v => (Array.isArray(v) ? v : v == null ? [] : [v]);
+const plain = v => stripTags(String(v ?? ''));
+
+function findRecipeNode(node, depth = 0) {
+  if (!node || typeof node !== 'object' || depth > 6) return null;
+  if (!Array.isArray(node) && asList(node['@type']).includes('Recipe')) return node;
+  const kids = Array.isArray(node) ? node : [node['@graph'], node.mainEntity, node.mainEntityOfPage];
+  for (const k of kids) {
+    const found = findRecipeNode(k, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+// recipeInstructions can be text, a list of text, HowToSteps, or HowToSections of steps
+function instructionLines(v) {
+  return asList(v).flatMap(s => {
+    if (!s || typeof s !== 'object') return [plain(s)];
+    if (s.itemListElement) {
+      return [...(s.name ? [plain(s.name) + ':'] : []), ...instructionLines(s.itemListElement)];
+    }
+    return [plain(s.text || s.name)];
+  }).filter(Boolean);
+}
+
+export function extractJsonLd(html) {
+  for (const m of html.matchAll(/<script[^>]*application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    let r;
+    // Some sites leave raw line breaks inside strings, which JSON doesn't allow
+    try { r = findRecipeNode(JSON.parse(m[1].replace(/[\u0000-\u001f]+/g, ' '))); } catch { continue; }
+    const ings = asList(r?.recipeIngredient).map(plain).filter(Boolean);
+    const steps = instructionLines(r?.recipeInstructions);
+    if (!r?.name || !ings.length || !steps.length) continue;
+    const time = r.totalTime || [r.prepTime, r.cookTime].filter(Boolean).join(' + ');
+    const n = r.nutrition || {};
+    const nutrition = [['calories', n.calories], ['protein', n.proteinContent],
+                       ['carbs', n.carbohydrateContent], ['fat', n.fatContent]]
+      .filter(([, v]) => v).map(([k, v]) => `${k} ${plain(v)}`).join(', ');
+    return `Recipe: ${plain(r.name)}
+Yield: ${asList(r.recipeYield).map(plain).join(', ') || 'unknown'}
+Total time: ${plain(time) || 'unknown'}${nutrition ? `
+Nutrition per serving: ${nutrition}` : ''}
+
+Ingredients for the whole recipe:
+${ings.map(x => '- ' + x).join('\n')}
+
+Steps:
+${steps.join('\n')}`.slice(0, 20000);
+  }
+  return null;
 }
 
 export default {
@@ -575,8 +661,8 @@ export default {
           });
           if (!pageResp.ok) return err('Could not fetch URL: HTTP ' + pageResp.status);
           const html = await pageResp.text();
-          // Strip tags, collapse whitespace, truncate to ~8000 chars
-          sourceText = (MEALIME_HOST_RE.test(body.url) && extractMealime(html)) || html
+          // Without embedded recipe data: strip tags, collapse whitespace, truncate to ~8000 chars
+          sourceText = extractRecipePage(body.url, html) || html
             .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
             .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
             .replace(/<[^>]+>/g, ' ')
