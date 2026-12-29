@@ -475,6 +475,8 @@ describe('Anthropic calls', () => {
 });
 
 describe('Mealime import', () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it('normalizes recipe_variants links to the public print page', () => {
     expect(normalizeRecipeUrl('https://app.mealime.com/recipe_variants/10694'))
       .toBe('https://app.mealime.com/recipe_variants/10694/print');
@@ -503,7 +505,50 @@ describe('Mealime import', () => {
     expect(text).not.toContain('muffin pan');
   });
 
+  const nextPage = (recipe: object) => `<html><body><h1>Lemon Salmon</h1><script id="__NEXT_DATA__" type="application/json">${
+    JSON.stringify({ props: { pageProps: { publishedRecipe: recipe } } })}</script></body></html>`;
+  const salmon = {
+    id: 42, name: 'Lemon Salmon & Greens', cooking_minutes: 30, serving_count: 4,
+    cookwares: [{ name: 'baking sheet pan' }],
+    line_items: [{ quantity: '1 ½ lb', ingredient_name: 'salmon fillet' }, { quantity: '', ingredient_name: 'salt' }],
+    instructions: [
+      { primary_message: 'Heat the oven.', secondary_message: '' },
+      { primary_message: 'Season the salmon.', secondary_message: '1 ½ lb salmon fillet\r\n½ tsp salt\r\n' },
+    ],
+    nutrition: { energy: 470.9, protein: 40.08, carbs: 7.56, fat: 31.09 },
+  };
+
+  it('extracts the recipe from a www.mealime.com page\'s embedded JSON', () => {
+    const text = extractMealime(nextPage(salmon))!;
+    expect(text).toContain('Recipe: Lemon Salmon & Greens');
+    expect(text).toContain('30 minutes | 4 servings');
+    expect(text).toContain('470.9 calories, 40.08 g protein, 7.56 g carbs, 31.09 g fat');
+    expect(text).toContain('- 1 ½ lb salmon fillet\n- salt');
+    expect(text).toContain('1. Heat the oven.\n2. Season the salmon.\n   Uses: 1 ½ lb salmon fillet; ½ tsp salt');
+    expect(text).not.toContain('baking sheet');
+  });
+
+  it('sends a www.mealime.com link\'s step amounts to Claude', async () => {
+    const link = 'https://www.mealime.com/recipes/lemon-salmon/42';
+    const urls: string[] = [];
+    let prompt = '';
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: any, init?: any) => {
+      urls.push(String(input?.url ?? input));
+      if (urls.length === 1) return new Response(nextPage(salmon), { headers: { 'Content-Type': 'text/html' } });
+      prompt = JSON.stringify(JSON.parse(init.body).messages);
+      return new Response(JSON.stringify({ stop_reason: 'end_turn', content: [{ type: 'text', text: '{"recipes":[{"name":"Lemon Salmon"}]}' }] }),
+        { headers: { 'Content-Type': 'application/json' } });
+    });
+    const res = await SELF.fetch(`${BASE}/parse-recipe`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: link }),
+    });
+    expect(await res.json()).toEqual({ name: 'Lemon Salmon', sourceUrl: link });
+    expect(urls[0]).toBe(link);
+    expect(prompt).toContain('Uses: 1 ½ lb salmon fillet; ½ tsp salt');
+  });
+
   it('returns null for pages that are not Mealime recipes', () => {
+    expect(extractMealime('<script id="__NEXT_DATA__" type="application/json">{"props":{"pageProps":{}}}</script>')).toBeNull();
     expect(extractMealime('<html><body>Page not found</body></html>')).toBeNull();
   });
 });
